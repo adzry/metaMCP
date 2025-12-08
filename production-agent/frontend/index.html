@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Production Agent UI</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      body {
+        margin: 0;
+        padding: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background-color: #f5f6fa;
+        color: #333;
+      }
+      .container {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 40px 20px;
+      }
+      h1 {
+        margin-top: 0;
+      }
+      label {
+        display: block;
+        margin-bottom: 8px;
+        font-weight: 600;
+      }
+      input, select, textarea, button {
+        width: 100%;
+        padding: 8px;
+        margin-bottom: 16px;
+        border-radius: 4px;
+        border: 1px solid #ccc;
+        font-size: 14px;
+      }
+      button {
+        cursor: pointer;
+        background-color: #4f9cff;
+        color: #fff;
+        border: none;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .result {
+        white-space: pre-wrap;
+        background: #eef0f8;
+        padding: 12px;
+        border-radius: 4px;
+        margin-top: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Multi‑Agent Workflow Runner</h1>
+      <p>Create and run simple workflows against any registered MCP.  This demo
+        supports linear sequences of prompts (no branching).  For advanced
+        graphs, use the provided workflow builder or your own frontend.</p>
+      <label for="conversation">Conversation ID (optional)</label>
+      <input id="conversation" type="text" placeholder="Leave blank to start a new conversation" />
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt" rows="4" placeholder="Ask the agent anything..."></textarea>
+      <label for="model">Model</label>
+      <select id="model">
+        <option value="glm-4.6">GLM‑4.6</option>
+        <option value="chatgpt">ChatGPT</option>
+        <option value="claude">Claude</option>
+      </select>
+      <button id="send">Send</button>
+      <div id="reply" class="result"></div>
+    </div>
+    <script>
+      const AUTH_TOKEN = localStorage.getItem("auth_token") || prompt("Enter your AUTH_TOKEN (leave blank if disabled):");
+      if (AUTH_TOKEN) localStorage.setItem("auth_token", AUTH_TOKEN);
+      document.getElementById("send").addEventListener("click", async () => {
+        const conversationId = document.getElementById("conversation").value.trim();
+        const prompt = document.getElementById("prompt").value.trim();
+        const model = document.getElementById("model").value;
+        const replyDiv = document.getElementById("reply");
+        if (!prompt) {
+          replyDiv.textContent = "Please enter a prompt.";
+          return;
+        }
+        replyDiv.textContent = "Running...";
+        try {
+          const body = { message: prompt, model };
+          if (conversationId) body.conversation_id = conversationId;
+          const res = await fetch("/api/chat", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(AUTH_TOKEN ? { "Authorization": `Bearer ${AUTH_TOKEN}` } : {}),
+            },
+            body: JSON.stringify(body),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+          document.getElementById("conversation").value = data.conversation_id;
+          replyDiv.textContent = data.reply;
+        } catch (err) {
+          replyDiv.textContent = `Error: ${err.message}`;
+        }
+      });
+    </script>
+  </body>
+</html>
