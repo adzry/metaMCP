@@ -1,0 +1,133 @@
+version: '3.9'
+
+services:
+  # Production Agent Backend - FastAPI with memory and LLM orchestration
+  production-backend:
+    build: ./production-agent/backend
+    container_name: production-backend
+    env_file:
+      - ./production-agent/backend/.env
+    environment:
+      - PORT=8000
+    volumes:
+      - ./production-agent/backend/data:/app/data
+    restart: unless-stopped
+    networks:
+      - metamcp-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Production Agent Backend Replica for High Availability
+  production-backend-replica:
+    build: ./production-agent/backend
+    container_name: production-backend-replica
+    env_file:
+      - ./production-agent/backend/.env
+    environment:
+      - PORT=8000
+    volumes:
+      - ./production-agent/backend/data2:/app/data
+    restart: unless-stopped
+    networks:
+      - metamcp-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # MCP Gateway - Routes requests to multiple MCP services
+  mcp-gateway:
+    build: ./production-agent/mcp-gateway
+    container_name: mcp-gateway
+    environment:
+      - PORT=8080
+      - CLOUD_MCP_URL=http://production-backend:8000/mcp
+      - GITHUB_MCP_URL=http://github-mcp:3000/mcp
+      - LANGGRAPH_MCP_URL=http://langgraph-backend:8002/mcp
+    restart: unless-stopped
+    networks:
+      - metamcp-network
+    depends_on:
+      - production-backend
+      - github-mcp
+      - langgraph-backend
+
+  # GitHub MCP Server
+  github-mcp:
+    build: ./github-mcp-http
+    container_name: github-mcp
+    environment:
+      - PORT=3000
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+    restart: unless-stopped
+    networks:
+      - metamcp-network
+
+  # Fullstack LLM App - Multi-model chat interface
+  fullstack-llm:
+    build: ./fullstack-llm-app
+    container_name: fullstack-llm
+    env_file:
+      - ./fullstack-llm-app/.env
+    environment:
+      - PORT=3001
+    restart: unless-stopped
+    networks:
+      - metamcp-network
+
+  # LangGraph Multi-LLM Backend
+  langgraph-backend:
+    build: ./langgraph-multi-llm-app/backend
+    container_name: langgraph-backend
+    env_file:
+      - ./langgraph-multi-llm-app/backend/.env
+    environment:
+      - PORT=8002
+    restart: unless-stopped
+    networks:
+      - metamcp-network
+
+  # LangGraph Frontend
+  langgraph-frontend:
+    build: ./langgraph-multi-llm-app/frontend
+    container_name: langgraph-frontend
+    restart: unless-stopped
+    networks:
+      - metamcp-network
+
+  # Nginx Reverse Proxy and Load Balancer
+  nginx:
+    image: nginx:alpine
+    container_name: nginx-proxy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+      - ./production-agent/frontend:/usr/share/nginx/html/production:ro
+      - ./fullstack-llm-app/public:/usr/share/nginx/html/llm:ro
+      - ./langgraph-multi-llm-app/frontend:/usr/share/nginx/html/langgraph:ro
+    depends_on:
+      - production-backend
+      - production-backend-replica
+      - mcp-gateway
+      - fullstack-llm
+      - langgraph-backend
+      - langgraph-frontend
+    restart: unless-stopped
+    networks:
+      - metamcp-network
+
+networks:
+  metamcp-network:
+    driver: bridge
+
+volumes:
+  production-data:
+  production-data2:

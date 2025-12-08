@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Workflow Canvas Builder</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>
+      body {
+        margin: 0;
+        padding: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #0b1020;
+        color: #f7f7f7;
+      }
+      #app {
+        padding: 20px;
+      }
+      #canvas {
+        position: relative;
+        width: 100%;
+        height: 500px;
+        border: 1px solid #4f9cff;
+        margin-bottom: 10px;
+        overflow: hidden;
+      }
+      svg#connections {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 500px;
+        pointer-events: none;
+      }
+      button {
+        background: #202642;
+        color: #f7f7f7;
+        padding: 8px 12px;
+        border: 1px solid #2a3152;
+        border-radius: 8px;
+        margin-right: 8px;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: #4f9cff;
+      }
+      .node {
+        position: absolute;
+        width: 200px;
+        height: 180px;
+        background: #202642;
+        border: 1px solid #2a3152;
+        border-radius: 8px;
+        color: #f7f7f7;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 4px;
+        user-select: none;
+        cursor: move;
+      }
+      .node.selected {
+        border-color: #4f9cff;
+      }
+
+      /* Inner elements for node configuration */
+      .node select,
+      .node input {
+        width: 100%;
+        background: #30385a;
+        color: #f7f7f7;
+        border: 1px solid #2a3152;
+        border-radius: 4px;
+        padding: 2px 4px;
+        font-size: 0.8rem;
+      }
+      .node .result {
+        font-size: 0.75rem;
+        color: #8ca0d5;
+        overflow-y: auto;
+        max-height: 50px;
+      }
+      #output {
+        background: #111725;
+        border: 1px solid #242c4a;
+        padding: 10px;
+        border-radius: 8px;
+        color: #aab2d5;
+        max-height: 300px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <h2>Workflow Canvas Builder</h2>
+      <p>
+        This simple environment lets you build a workflow by placing and connecting
+        nodes on a canvas. Click "Add Node" to create steps, drag nodes to
+        reposition them, and click two nodes in sequence to connect them.
+      </p>
+      <button id="addNode">Add Node</button>
+      <button id="save">Save Workflow</button>
+      <button id="runWorkflow">Run Workflow</button>
+      <div id="canvas">
+        <svg id="connections"></svg>
+      </div>
+      <h3>Workflow JSON</h3>
+      <pre id="output">{}</pre>
+    </div>
+    <script>
+      // State for nodes and connections
+      const nodes = [];
+      const connections = [];
+      let nodeCounter = 1;
+      let connectFrom = null;
+
+      const canvas = document.getElementById("canvas");
+      const svg = document.getElementById("connections");
+      const output = document.getElementById("output");
+
+      // Helper to call the backend API for chat completions
+      async function callBackend(message, model) {
+        try {
+          const res = await fetch("http://localhost:8000/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message: message, model: model }),
+          });
+          if (!res.ok) throw new Error(await res.text());
+          const data = await res.json();
+          return data.reply;
+        } catch (err) {
+          throw err;
+        }
+      }
+
+      function createNode() {
+        const nodeId = nodeCounter++;
+        // Create DOM element for node
+        const nodeEl = document.createElement("div");
+        nodeEl.className = "node";
+        nodeEl.dataset.id = nodeId;
+        // Node header
+        const header = document.createElement("div");
+        header.className = "node-header";
+        header.textContent = `Node ${nodeId}`;
+        // Model selector
+        const modelSelect = document.createElement("select");
+        modelSelect.className = "model-select";
+        [
+          { value: "glm-4.6", label: "GLM-4.6" },
+          { value: "chatgpt", label: "ChatGPT" },
+          { value: "claude", label: "Claude" },
+        ].forEach((opt) => {
+          const optionEl = document.createElement("option");
+          optionEl.value = opt.value;
+          optionEl.textContent = opt.label;
+          modelSelect.appendChild(optionEl);
+        });
+        // Type selector
+        const typeSelect = document.createElement("select");
+        typeSelect.className = "type-select";
+        [
+          { value: "llm", label: "LLM" },
+          { value: "search", label: "Search" },
+          { value: "concat", label: "Concatenate" },
+          { value: "agent", label: "Agent" },
+          { value: "file", label: "File" },
+        ].forEach((opt) => {
+          const optionEl = document.createElement("option");
+          optionEl.value = opt.value;
+          optionEl.textContent = opt.label;
+          typeSelect.appendChild(optionEl);
+        });
+
+        // Agent type selector (only displayed when type is "agent")
+        const agentSelect = document.createElement("select");
+        agentSelect.className = "agent-select";
+        [
+          { value: "research", label: "Research Agent" },
+          { value: "summary", label: "Summarize Agent" },
+          { value: "translate", label: "Translate Agent" },
+        ].forEach((opt) => {
+          const optionEl = document.createElement("option");
+          optionEl.value = opt.value;
+          optionEl.textContent = opt.label;
+          agentSelect.appendChild(optionEl);
+        });
+        agentSelect.style.display = "none";
+
+        // File operation selector (only displayed when type is "file")
+        const fileOpSelect = document.createElement("select");
+        fileOpSelect.className = "file-op-select";
+        [
+          { value: "list", label: "List Files" },
+          { value: "read", label: "Read File" },
+          { value: "search", label: "Search Files" },
+          { value: "summarise", label: "Summarise File" },
+          { value: "upload", label: "Upload File" },
+        ].forEach((opt) => {
+          const optionEl = document.createElement("option");
+          optionEl.value = opt.value;
+          optionEl.textContent = opt.label;
+          fileOpSelect.appendChild(optionEl);
+        });
+        fileOpSelect.style.display = "none";
+
+        // Additional input for file content when uploading
+        const fileContentInput = document.createElement("input");
+        fileContentInput.className = "file-content-input";
+        fileContentInput.type = "text";
+        fileContentInput.placeholder = "File content (for upload)";
+        fileContentInput.style.display = "none";
+        // Optional file picker for uploading from local disk.  When a file
+        // is selected its contents are read via FileReader and stored in
+        // data.fileContent.  The file content is also populated into the
+        // text input so the user can see/edit it.
+        const fileUploadInput = document.createElement("input");
+        fileUploadInput.className = "file-upload-input";
+        fileUploadInput.type = "file";
+        fileUploadInput.style.display = "none";
+        fileUploadInput.addEventListener("change", (ev) => {
+          const file = fileUploadInput.files && fileUploadInput.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const text = reader.result?.toString() || "";
+            data.fileContent = text;
+            fileContentInput.value = text;
+          };
+          reader.readAsText(file);
+        });
+        // Prompt/input field
+        const contentInput = document.createElement("input");
+        contentInput.className = "content-input";
+        contentInput.type = "text";
+        contentInput.placeholder = "Enter prompt or query";
+        // Result display
+        const resultDiv = document.createElement("div");
+        resultDiv.className = "result";
+        resultDiv.textContent = "";
+        // Append children
+        nodeEl.appendChild(header);
+        nodeEl.appendChild(modelSelect);
+        nodeEl.appendChild(typeSelect);
+        // Append the agent type selector after the type selector (will be hidden by default)
+        nodeEl.appendChild(agentSelect);
+        // Append the file operation select and content input; hidden by default
+        nodeEl.appendChild(fileOpSelect);
+        nodeEl.appendChild(contentInput);
+        nodeEl.appendChild(fileContentInput);
+        nodeEl.appendChild(fileUploadInput);
+        nodeEl.appendChild(resultDiv);
+        // Delete button for removing a node
+        const deleteBtn = document.createElement("button");
+        deleteBtn.textContent = "Delete";
+        deleteBtn.style.marginTop = "4px";
+        deleteBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          // Remove DOM element
+          canvas.removeChild(nodeEl);
+          // Remove connections involving this node
+          for (let i = connections.length - 1; i >= 0; i--) {
+            if (connections[i].from === data.id || connections[i].to === data.id) {
+              connections.splice(i, 1);
+            }
+          }
+          // Remove node from nodes array
+          const idx = nodes.findIndex((n) => n.id === data.id);
+          if (idx >= 0) nodes.splice(idx, 1);
+          // Redraw connections
+          drawConnections();
+        });
+        nodeEl.appendChild(deleteBtn);
+        // Random initial position within canvas bounds
+        const width = 200;
+        const height = 140;
+        const x = Math.floor(Math.random() * (canvas.clientWidth - width));
+        const y = Math.floor(Math.random() * (canvas.clientHeight - height));
+        nodeEl.style.left = x + "px";
+        nodeEl.style.top = y + "px";
+        canvas.appendChild(nodeEl);
+        // Node data stored separately
+        const data = {
+          id: nodeId,
+          x: x,
+          y: y,
+          label: `Node ${nodeId}`,
+          model: modelSelect.value,
+          type: typeSelect.value,
+          content: "",
+          result: "",
+          agentType: agentSelect.value,
+          fileOp: fileOpSelect.value,
+          fileContent: "",
+        };
+        nodes.push(data);
+        // Update data when fields change
+        modelSelect.addEventListener("change", () => {
+          data.model = modelSelect.value;
+        });
+        typeSelect.addEventListener("change", () => {
+          data.type = typeSelect.value;
+          // Show agent selector only if node type is 'agent'
+          if (data.type === "agent") {
+            agentSelect.style.display = "block";
+            fileOpSelect.style.display = "none";
+            fileContentInput.style.display = "none";
+          } else if (data.type === "file") {
+            agentSelect.style.display = "none";
+            fileOpSelect.style.display = "block";
+            // Toggle file content input based on operation
+            if (fileOpSelect.value === "upload") {
+              fileContentInput.style.display = "block";
+              fileUploadInput.style.display = "block";
+            } else {
+              fileContentInput.style.display = "none";
+              fileUploadInput.style.display = "none";
+            }
+        } else {
+            agentSelect.style.display = "none";
+            fileOpSelect.style.display = "none";
+            fileContentInput.style.display = "none";
+            fileUploadInput.style.display = "none";
+        }
+        });
+        agentSelect.addEventListener("change", () => {
+          data.agentType = agentSelect.value;
+        });
+        fileOpSelect.addEventListener("change", () => {
+          data.fileOp = fileOpSelect.value;
+          // Show content and upload inputs only when uploading
+          if (fileOpSelect.value === "upload") {
+            fileContentInput.style.display = "block";
+            fileUploadInput.style.display = "block";
+          } else {
+            fileContentInput.style.display = "none";
+            fileUploadInput.style.display = "none";
+          }
+        });
+        contentInput.addEventListener("input", () => {
+          data.content = contentInput.value;
+        });
+        fileContentInput.addEventListener("input", () => {
+          data.fileContent = fileContentInput.value;
+        });
+        // Save resultDiv to data for later updates
+        data._resultDiv = resultDiv;
+        attachNodeEvents(nodeEl, data);
+      }
+
+      function attachNodeEvents(el, data) {
+        // Dragging
+        let dragging = false;
+        let offsetX = 0;
+        let offsetY = 0;
+        el.addEventListener("mousedown", (e) => {
+          if (e.button !== 0) return;
+          dragging = true;
+          offsetX = e.offsetX;
+          offsetY = e.offsetY;
+          e.preventDefault();
+        });
+        document.addEventListener("mousemove", (e) => {
+          if (!dragging) return;
+          const rect = canvas.getBoundingClientRect();
+          const newX = e.clientX - rect.left - offsetX;
+          const newY = e.clientY - rect.top - offsetY;
+          // Constrain node within canvas bounds based on its dimensions (200x140)
+          data.x = Math.max(0, Math.min(canvas.clientWidth - 200, newX));
+          data.y = Math.max(0, Math.min(canvas.clientHeight - 140, newY));
+          el.style.left = data.x + "px";
+          el.style.top = data.y + "px";
+          drawConnections();
+        });
+        document.addEventListener("mouseup", () => {
+          dragging = false;
+        });
+        // Connection selection
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (connectFrom == null) {
+            connectFrom = data.id;
+            el.classList.add("selected");
+          } else if (connectFrom === data.id) {
+            connectFrom = null;
+            el.classList.remove("selected");
+          } else {
+            // Create connection
+            connections.push({ from: connectFrom, to: data.id });
+            connectFrom = null;
+            // Remove selected class from all nodes
+            document.querySelectorAll(".node").forEach((n) => n.classList.remove("selected"));
+            drawConnections();
+          }
+        });
+      }
+
+      function drawConnections() {
+        // Clear existing lines
+        svg.innerHTML = "";
+        connections.forEach((conn) => {
+          const fromNode = nodes.find((n) => n.id === conn.from);
+          const toNode = nodes.find((n) => n.id === conn.to);
+          if (!fromNode || !toNode) return;
+          const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+          // Compute center points of nodes for connection
+          const x1 = fromNode.x + 100;
+          const y1 = fromNode.y + 70;
+          const x2 = toNode.x + 100;
+          const y2 = toNode.y + 70;
+          line.setAttribute("x1", x1);
+          line.setAttribute("y1", y1);
+          line.setAttribute("x2", x2);
+          line.setAttribute("y2", y2);
+          line.setAttribute("stroke", "#4f9cff");
+          line.setAttribute("stroke-width", "2");
+          svg.appendChild(line);
+        });
+      }
+
+      document.getElementById("addNode").addEventListener("click", createNode);
+      document.getElementById("save").addEventListener("click", () => {
+          // Create a deep copy of nodes with current positions
+          const savedNodes = nodes.map((n) => ({
+            id: n.id,
+            x: n.x,
+            y: n.y,
+            label: n.label,
+            model: n.model,
+            type: n.type,
+            content: n.content,
+            agentType: n.agentType,
+            fileOp: n.fileOp,
+            fileContent: n.fileContent,
+          }));
+          output.textContent = JSON.stringify({ nodes: savedNodes, connections }, null, 2);
+      });
+
+      // Run the workflow: perform a simple topological sort and call each node sequentially.
+      document.getElementById("runWorkflow").addEventListener("click", async () => {
+        if (nodes.length === 0) {
+          alert("No nodes to run.");
+          return;
+        }
+        // Build adjacency lists and indegree counts
+        const adj = {};
+        const indegree = {};
+        const incoming = {}; // track incoming edges for each node (predecessors)
+        nodes.forEach((n) => {
+          adj[n.id] = [];
+          indegree[n.id] = 0;
+          incoming[n.id] = [];
+          // Clear previous results
+          if (n._resultDiv) n._resultDiv.textContent = "";
+        });
+        connections.forEach((conn) => {
+          if (adj[conn.from]) {
+            adj[conn.from].push(conn.to);
+            indegree[conn.to] = (indegree[conn.to] || 0) + 1;
+            incoming[conn.to].push(conn.from);
+          }
+        });
+        // Perform topological sort (Kahn's algorithm)
+        const queue = [];
+        for (const id in indegree) {
+          if (indegree[id] === 0) queue.push(parseInt(id));
+        }
+        const ordered = [];
+        while (queue.length > 0) {
+          const id = queue.shift();
+          ordered.push(id);
+          (adj[id] || []).forEach((to) => {
+            indegree[to]--;
+            if (indegree[to] === 0) queue.push(to);
+          });
+        }
+        if (ordered.length !== nodes.length) {
+          alert("The workflow contains a cycle and cannot be run.");
+          return;
+        }
+        // Run each node sequentially
+        const results = {};
+        for (const id of ordered) {
+          const nodeData = nodes.find((n) => n.id === id);
+          if (!nodeData) continue;
+          let message = nodeData.content || "";
+          // Prepend search prefix when type is search
+          if (nodeData.type === "search") {
+            message = "search: " + message;
+          }
+          // If this is a concatenate node, join results of incoming nodes
+          if (nodeData.type === "concat") {
+            // Use the node's content as separator; default to newline
+            const sep = nodeData.content || "\n";
+            const preds = incoming[id] || [];
+            const joined = preds.map((pid) => results[pid] || "").join(sep);
+            results[id] = joined;
+            if (nodeData._resultDiv) {
+              nodeData._resultDiv.textContent = joined;
+            }
+            continue;
+          }
+          // If this is an agent node, invoke custom agent logic
+          if (nodeData.type === "agent") {
+            try {
+              if (nodeData.agentType === "research") {
+                // Research agent: perform a search followed by summarization
+                const searchMsg = "search: " + (nodeData.content || "");
+                const searchRes = await callBackend(searchMsg, nodeData.model);
+                const summMsg = "Summarize the following: " + searchRes;
+                const summary = await callBackend(summMsg, nodeData.model);
+                results[id] = summary;
+                if (nodeData._resultDiv) nodeData._resultDiv.textContent = summary;
+              } else if (nodeData.agentType === "summary") {
+                // Summarize agent: summarize the first predecessor's result or content
+                const preds = incoming[id] || [];
+                const baseText = preds.length > 0 ? (results[preds[0]] || "") : (nodeData.content || "");
+                const summMsg = "Summarize the following: " + baseText;
+                const summary = await callBackend(summMsg, nodeData.model);
+                results[id] = summary;
+                if (nodeData._resultDiv) nodeData._resultDiv.textContent = summary;
+              } else if (nodeData.agentType === "translate") {
+                // Translate agent: translate the first predecessor's result into the specified language
+                const preds = incoming[id] || [];
+                const baseText = preds.length > 0 ? (results[preds[0]] || "") : "";
+                if (!baseText) {
+                  results[id] = "(no input to translate)";
+                  if (nodeData._resultDiv) nodeData._resultDiv.textContent = results[id];
+                } else {
+                  const lang = nodeData.content || "English";
+                  const transMsg = `Translate into ${lang}: ${baseText}`;
+                  const translation = await callBackend(transMsg, nodeData.model);
+                  results[id] = translation;
+                  if (nodeData._resultDiv) nodeData._resultDiv.textContent = translation;
+                }
+              } else {
+                // Unknown agent type
+                results[id] = `(unknown agent type: ${nodeData.agentType})`;
+                if (nodeData._resultDiv) nodeData._resultDiv.textContent = results[id];
+              }
+            } catch (err) {
+              results[id] = `Error: ${err.message}`;
+              if (nodeData._resultDiv) nodeData._resultDiv.textContent = results[id];
+            }
+            continue;
+          }
+          // Handle file operations separately
+          if (nodeData.type === "file") {
+            try {
+              if (nodeData.fileOp === "list") {
+                const res = await fetch("http://localhost:8000/api/files/list");
+                if (!res.ok) throw new Error(await res.text());
+                const data = await res.json();
+                results[id] = JSON.stringify(data.files);
+              } else if (nodeData.fileOp === "read") {
+                const fname = nodeData.content.trim();
+                if (!fname) {
+                  results[id] = "(filename required)";
+                } else {
+                  const res = await fetch(`http://localhost:8000/api/files/read?filename=${encodeURIComponent(fname)}`);
+                  if (!res.ok) throw new Error(await res.text());
+                  const data = await res.json();
+                  results[id] = data.content;
+                }
+              } else if (nodeData.fileOp === "search") {
+                const kw = nodeData.content.trim();
+                if (!kw) {
+                  results[id] = "(keyword required)";
+                } else {
+                  const res = await fetch("http://localhost:8000/api/files/search", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ keyword: kw }),
+                  });
+                  if (!res.ok) throw new Error(await res.text());
+                    const data = await res.json();
+                  results[id] = JSON.stringify(data.results);
+                }
+              } else if (nodeData.fileOp === "summarise") {
+                const fname = nodeData.content.trim();
+                if (!fname) {
+                  results[id] = "(filename required)";
+                } else {
+                  const res = await fetch("http://localhost:8000/api/files/summarise", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ filename: fname, model: nodeData.model }),
+                  });
+                  if (!res.ok) throw new Error(await res.text());
+                  const data = await res.json();
+                  results[id] = data.summary;
+                }
+              } else if (nodeData.fileOp === "upload") {
+                const fname = nodeData.content.trim();
+                const fcontent = nodeData.fileContent || "";
+                if (!fname) {
+                  results[id] = "(filename required)";
+                } else {
+                  const res = await fetch("http://localhost:8000/api/files/upload", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ filename: fname, content: fcontent }),
+                  });
+                  if (!res.ok) throw new Error(await res.text());
+                  const data = await res.json();
+                  results[id] = data.message;
+                }
+              } else {
+                results[id] = `(unknown file operation: ${nodeData.fileOp})`;
+              }
+              if (nodeData._resultDiv) {
+                nodeData._resultDiv.textContent = results[id];
+              }
+            } catch (err) {
+              results[id] = `Error: ${err.message}`;
+              if (nodeData._resultDiv) {
+                nodeData._resultDiv.textContent = `Error: ${err.message}`;
+              }
+            }
+            continue;
+          }
+          // Skip empty messages for LLM/search nodes
+          if (!message) {
+            results[id] = "(no content)";
+            if (nodeData._resultDiv) {
+              nodeData._resultDiv.textContent = results[id];
+            }
+            continue;
+          }
+          // Call backend API for LLM and search types
+          try {
+            const reply = await callBackend(message, nodeData.model);
+            results[id] = reply;
+            // Update node's resultDiv
+            if (nodeData._resultDiv) {
+              nodeData._resultDiv.textContent = reply;
+            }
+          } catch (err) {
+            results[id] = `Error: ${err.message}`;
+            if (nodeData._resultDiv) {
+              nodeData._resultDiv.textContent = `Error: ${err.message}`;
+            }
+          }
+        }
+        // Show final results JSON
+        output.textContent = JSON.stringify(results, null, 2);
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.0
+python-dotenv==1.0.1
+requests==2.32.3
+
+# LangChain / LangGraph stack
+langchain-core==0.3.8
+langchain-openai==0.2.3
+langchain-anthropic==0.2.3
+langgraph==0.2.14

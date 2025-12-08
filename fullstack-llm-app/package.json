@@ -1,0 +1,12 @@
+{
+  "name": "fullstack-llm-app",
+  "version": "1.0.0",
+  "description": "A simple full‑stack web application for interacting with multiple LLM providers (GLM‑4.6, ChatGPT and Claude).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}

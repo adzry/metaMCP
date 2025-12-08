@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent Workflow Builder</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        margin: 0;
+        background: #1a202c;
+        color: #f7fafc;
+      }
+      h2 {
+        margin: 1rem;
+      }
+      #controls {
+        margin: 1rem;
+      }
+      #canvas {
+        position: relative;
+        width: 100%;
+        height: 70vh;
+        background: #2d3748;
+        border: 1px solid #4a5568;
+        overflow: hidden;
+      }
+      .node {
+        position: absolute;
+        width: 200px;
+        padding: 10px;
+        background: #2c5282;
+        border-radius: 8px;
+        border: 1px solid #2b6cb0;
+        cursor: move;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+      }
+      .node h4 {
+        margin: 0 0 4px;
+        font-size: 14px;
+      }
+      .node label {
+        display: block;
+        font-size: 12px;
+        margin-top: 4px;
+      }
+      .node input, .node select, .node textarea {
+        width: 100%;
+        margin-top: 2px;
+        background: #2a4365;
+        border: 1px solid #2c5282;
+        color: #e2e8f0;
+        padding: 4px;
+        border-radius: 4px;
+        font-size: 12px;
+      }
+      .node button.delete {
+        margin-top: 6px;
+        background: #c53030;
+        border: none;
+        color: #fff;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      #connections {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #output {
+        margin: 1rem;
+        padding: 0.5rem;
+        background: #2d3748;
+        border: 1px solid #4a5568;
+        height: 20vh;
+        overflow: auto;
+        font-family: monospace;
+        font-size: 12px;
+        color: #e2e8f0;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Agent Workflow Builder</h2>
+    <div id="controls">
+      <button id="addNode">Add Node</button>
+      <button id="runWorkflow">Run Workflow</button>
+    </div>
+    <div id="canvas">
+      <svg id="connections"></svg>
+    </div>
+    <h3>Results</h3>
+    <pre id="output"></pre>
+
+    <script>
+      // Basic state
+      const nodes = [];
+      const connections = [];
+      let nodeCounter = 1;
+      let connectStart = null;
+
+      const canvas = document.getElementById("canvas");
+      const output = document.getElementById("output");
+      const connectionsSvg = document.getElementById("connections");
+
+      // Helper: create an SVG line between two nodes
+      function drawConnections() {
+        connectionsSvg.innerHTML = "";
+        connections.forEach(({ from, to }) => {
+          const fromNode = document.querySelector(`.node[data-id='${from}']`);
+          const toNode = document.querySelector(`.node[data-id='${to}']`);
+          if (!fromNode || !toNode) return;
+          const p1 = fromNode.getBoundingClientRect();
+          const p2 = toNode.getBoundingClientRect();
+          const x1 = fromNode.offsetLeft + fromNode.offsetWidth;
+          const y1 = fromNode.offsetTop + fromNode.offsetHeight / 2;
+          const x2 = toNode.offsetLeft;
+          const y2 = toNode.offsetTop + toNode.offsetHeight / 2;
+          const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+          line.setAttribute("x1", x1);
+          line.setAttribute("y1", y1);
+          line.setAttribute("x2", x2);
+          line.setAttribute("y2", y2);
+          line.setAttribute("stroke", "#63b3ed");
+          line.setAttribute("stroke-width", "2");
+          connectionsSvg.appendChild(line);
+        });
+      }
+
+      // Node creation
+      function createNode() {
+        const id = nodeCounter++;
+        const nodeEl = document.createElement("div");
+        nodeEl.className = "node";
+        nodeEl.dataset.id = id;
+        nodeEl.style.left = Math.random() * (canvas.clientWidth - 220) + "px";
+        nodeEl.style.top = Math.random() * (canvas.clientHeight - 150) + "px";
+
+        // Node data structure
+        const data = {
+          id,
+          label: "Node " + id,
+          type: "llm",
+          model: "glm-4.6",
+          content: "",
+          agentType: "research",
+          fileOp: "list",
+          fileContent: "",
+        };
+        nodes.push(data);
+
+        // UI elements
+        nodeEl.innerHTML = `
+          <h4 id="label-${id}">${data.label}</h4>
+          <label>Label<input type="text" value="${data.label}"/></label>
+          <label>Type
+            <select>
+              <option value="llm">LLM</option>
+              <option value="search">Search</option>
+              <option value="concat">Concatenate</option>
+              <option value="agent">Agent</option>
+              <option value="file">File</option>
+              <option value="memory">Memory</option>
+            </select>
+          </label>
+          <label>Model
+            <select>
+              <option value="glm-4.6">GLM-4.6</option>
+              <option value="chatgpt">ChatGPT</option>
+              <option value="claude">Claude</option>
+            </select>
+          </label>
+          <label>Content<textarea rows="2"></textarea></label>
+          <label class="agent-controls" style="display:none;">Agent Type
+            <select>
+              <option value="research">Research</option>
+              <option value="summary">Summary</option>
+              <option value="translate">Translate</option>
+            </select>
+          </label>
+          <label class="file-controls" style="display:none;">File Operation
+            <select>
+              <option value="list">List</option>
+              <option value="read">Read</option>
+              <option value="search">Search</option>
+              <option value="summarise">Summarise</option>
+              <option value="upload">Upload</option>
+            </select>
+            <input type="file" class="file-input" style="display:none;" />
+          </label>
+          <button class="delete">Delete</button>
+          <div class="result" style="margin-top:6px; font-size:12px; white-space:pre-wrap;"></div>
+        `;
+
+        // event listeners for fields
+        const [labelInput, typeSelect, modelSelect, contentInput] = nodeEl.querySelectorAll("input, select, textarea");
+        const agentControls = nodeEl.querySelector(".agent-controls");
+        const fileControls = nodeEl.querySelector(".file-controls");
+        const agentSelect = agentControls.querySelector("select");
+        const fileSelect = fileControls.querySelector("select");
+        const fileInput = fileControls.querySelector(".file-input");
+
+        labelInput.addEventListener("input", () => {
+          data.label = labelInput.value;
+          nodeEl.querySelector(`#label-${id}`).textContent = data.label;
+        });
+        typeSelect.addEventListener("change", () => {
+          data.type = typeSelect.value;
+          // Show/hide controls
+          agentControls.style.display = data.type === "agent" ? "block" : "none";
+          fileControls.style.display = data.type === "file" ? "block" : "none";
+          modelSelect.parentElement.style.display = data.type === "llm" || data.type === "agent" || data.type === "file" || data.type === "memory" ? "block" : "none";
+          contentInput.parentElement.style.display = data.type !== "concat" ? "block" : "none";
+        });
+        modelSelect.addEventListener("change", () => {
+          data.model = modelSelect.value;
+        });
+        contentInput.addEventListener("input", () => {
+          data.content = contentInput.value;
+        });
+        agentSelect.addEventListener("change", () => {
+          data.agentType = agentSelect.value;
+        });
+        fileSelect.addEventListener("change", () => {
+          data.fileOp = fileSelect.value;
+          // Show file input only for upload
+          fileInput.style.display = data.fileOp === "upload" ? "block" : "none";
+        });
+        fileInput.addEventListener("change", async () => {
+          const file = fileInput.files[0];
+          if (!file) return;
+          const text = await file.text();
+          data.fileContent = text;
+        });
+
+        // Delete button
+        nodeEl.querySelector("button.delete").addEventListener("click", () => {
+          // remove from nodes and connections
+          const index = nodes.findIndex(n => n.id === data.id);
+          if (index >= 0) nodes.splice(index, 1);
+          // remove connections pointing to or from this node
+          for (let i = connections.length - 1; i >= 0; i--) {
+            if (connections[i].from === data.id || connections[i].to === data.id) {
+              connections.splice(i, 1);
+            }
+          }
+          nodeEl.remove();
+          drawConnections();
+        });
+
+        // Dragging logic
+        let isDragging = false;
+        let startX, startY;
+        nodeEl.addEventListener("mousedown", (e) => {
+          // If clicking with Ctrl key, start a connection
+          if (e.ctrlKey) {
+            connectStart = data.id;
+            return;
+          }
+          isDragging = true;
+          startX = e.clientX - nodeEl.offsetLeft;
+          startY = e.clientY - nodeEl.offsetTop;
+        });
+        document.addEventListener("mousemove", (e) => {
+          if (!isDragging) return;
+          nodeEl.style.left = Math.min(Math.max(0, e.clientX - startX), canvas.clientWidth - nodeEl.offsetWidth) + "px";
+          nodeEl.style.top = Math.min(Math.max(0, e.clientY - startY), canvas.clientHeight - nodeEl.offsetHeight) + "px";
+          drawConnections();
+        });
+        document.addEventListener("mouseup", (e) => {
+          if (isDragging) {
+            isDragging = false;
+          }
+        });
+        // Click to complete connection
+        nodeEl.addEventListener("click", (e) => {
+          if (!connectStart) return;
+          if (connectStart !== data.id) {
+            connections.push({ from: connectStart, to: data.id });
+            drawConnections();
+          }
+          connectStart = null;
+        });
+
+        canvas.appendChild(nodeEl);
+      }
+
+      document.getElementById("addNode").addEventListener("click", () => {
+        createNode();
+      });
+
+      // Run workflow
+      document.getElementById("runWorkflow").addEventListener("click", async () => {
+        output.textContent = "Running...\n";
+        // Determine execution order via topological sort
+        const indegree = {};
+        const adj = {};
+        nodes.forEach((n) => {
+          indegree[n.id] = 0;
+          adj[n.id] = [];
+        });
+        connections.forEach(({ from, to }) => {
+          indegree[to]++;
+          adj[from].push(to);
+        });
+        const queue = [];
+        for (const id in indegree) {
+          if (indegree[id] === 0) queue.push(parseInt(id));
+        }
+        const order = [];
+        while (queue.length) {
+          const id = queue.shift();
+          order.push(id);
+          adj[id].forEach((child) => {
+            if (--indegree[child] === 0) queue.push(child);
+          });
+        }
+        const results = {};
+        for (const id of order) {
+          const node = nodes.find((n) => n.id === id);
+          if (!node) continue;
+          const resultDiv = document.querySelector(`.node[data-id='${id}'] .result`);
+          try {
+            // Execution depending on type
+            if (node.type === "concat") {
+              const preds = connections
+                .filter((c) => c.to === id)
+                .map((c) => c.from);
+              const sep = node.content || "\n";
+              results[id] = preds.map((p) => results[p] || "").join(sep);
+              resultDiv.textContent = results[id];
+            } else if (node.type === "search") {
+              const prompt = node.content;
+              // Prepend with "search:" to trigger tool
+              const message = `search: ${prompt}`;
+              const res = await fetch("/api/chat", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                body: JSON.stringify({ conversation_id: null, message, model: node.model }),
+              });
+              const data = await res.json();
+              results[id] = data.reply;
+              resultDiv.textContent = results[id];
+            } else if (node.type === "agent") {
+              // Agent: research/summary/translate uses search + LLM
+              if (node.agentType === "research") {
+                const query = node.content;
+                // Use memory search API on cloud to search and summarise files
+                // fallback: call search on chat
+                const searchRes = await fetch("/api/chat", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                  body: JSON.stringify({ conversation_id: null, message: `search: ${query}`, model: node.model }),
+                });
+                const searchData = await searchRes.json();
+                results[id] = searchData.reply;
+              } else if (node.agentType === "summary") {
+                // Summarise previous results
+                const preds = connections
+                  .filter((c) => c.to === id)
+                  .map((c) => c.from);
+                const text = preds.map((p) => results[p]).join("\n");
+                const llmRes = await fetch("/api/chat", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                  body: JSON.stringify({ conversation_id: null, message: text, model: node.model }),
+                });
+                const llmData = await llmRes.json();
+                results[id] = llmData.reply;
+              } else if (node.agentType === "translate") {
+                // Translate to the language specified in content
+                const preds = connections
+                  .filter((c) => c.to === id)
+                  .map((c) => c.from);
+                const text = preds.map((p) => results[p]).join("\n");
+                const prompt = `Translate the following text to ${node.content}:\n\n${text}`;
+                const llmRes2 = await fetch("/api/chat", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                  body: JSON.stringify({ conversation_id: null, message: prompt, model: node.model }),
+                });
+                const llmData2 = await llmRes2.json();
+                results[id] = llmData2.reply;
+              }
+              resultDiv.textContent = results[id];
+            } else if (node.type === "file") {
+              // File operations
+              if (node.fileOp === "list") {
+                const resp = await fetch("/api/files/list", { headers: { "Authorization": `Bearer ${localStorage.getItem('token') || ''}` } });
+                const data = await resp.json();
+                results[id] = JSON.stringify(data.files);
+              } else if (node.fileOp === "read") {
+                const fname = node.content.trim();
+                const resp = await fetch(`/api/files/read?filename=${encodeURIComponent(fname)}`, { headers: { "Authorization": `Bearer ${localStorage.getItem('token') || ''}` } });
+                const data = await resp.json();
+                results[id] = data.content;
+              } else if (node.fileOp === "search") {
+                const kw = node.content.trim();
+                const resp = await fetch("/api/files/search", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                  body: JSON.stringify({ keyword: kw }),
+                });
+                const data = await resp.json();
+                results[id] = JSON.stringify(data.results);
+              } else if (node.fileOp === "summarise") {
+                const fname = node.content.trim();
+                const resp = await fetch("/api/files/summarise", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                  body: JSON.stringify({ filename: fname, model: node.model }),
+                });
+                const data = await resp.json();
+                results[id] = data.summary;
+              } else if (node.fileOp === "upload") {
+                const fname = node.content.trim();
+                const content = node.fileContent || "";
+                const resp = await fetch("/api/files/upload", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                  body: JSON.stringify({ filename: fname, content }),
+                });
+                const data = await resp.json();
+                results[id] = data.message;
+              }
+              resultDiv.textContent = results[id];
+            } else if (node.type === "memory") {
+              // Memory operations: summarise or search conversation
+              if (node.content.startsWith("summarise:")) {
+                const conversationId = node.content.split(":")[1].trim();
+                const resp = await fetch("/api/memory/summarise", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                  body: JSON.stringify({ conversation_id: conversationId, model: node.model }),
+                });
+                const data = await resp.json();
+                results[id] = data.summary;
+              } else if (node.content.startsWith("search:")) {
+                const query = node.content.split(":")[1].trim();
+                const resp = await fetch("/api/memory/search", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                  body: JSON.stringify({ query }),
+                });
+                const data = await resp.json();
+                results[id] = JSON.stringify(data);
+              } else {
+                results[id] = "(invalid memory op)";
+              }
+              resultDiv.textContent = results[id];
+            } else {
+              // Plain LLM node
+              const prompt = node.content;
+              const resp = await fetch("/api/chat", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "Authorization": `Bearer ${localStorage.getItem('token') || ''}` },
+                body: JSON.stringify({ conversation_id: null, message: prompt, model: node.model }),
+              });
+              const data = await resp.json();
+              results[id] = data.reply;
+              resultDiv.textContent = results[id];
+            }
+          } catch (err) {
+            results[id] = `Error: ${err.message}`;
+            resultDiv.textContent = results[id];
+          }
+        }
+        output.textContent = JSON.stringify(results, null, 2);
+      });
+
+    </script>
+  </body>
+</html>

@@ -1,0 +1,221 @@
+<!-- frontend/index.html -->
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Multi-LLM Agent (GLM-4.6 / ChatGPT / Claude)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #0b1020;
+        color: #f7f7f7;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 100vh;
+      }
+      .app {
+        width: 100%;
+        max-width: 900px;
+        background: #151a30;
+        border-radius: 18px;
+        padding: 24px;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.45);
+      }
+      h1 {
+        margin-top: 0;
+        margin-bottom: 6px;
+        font-size: 1.6rem;
+      }
+      .subtitle {
+        font-size: 0.9rem;
+        color: #aab2d5;
+        margin-bottom: 20px;
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      select,
+      button {
+        padding: 8px 10px;
+        border-radius: 999px;
+        border: 1px solid #2a3152;
+        background: #202642;
+        color: #f7f7f7;
+        font-size: 0.9rem;
+        outline: none;
+      }
+      select:focus,
+      button:focus {
+        border-color: #4f9cff;
+      }
+      button {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      button.primary {
+        background: linear-gradient(135deg, #4f9cff, #8a5bff);
+        border: none;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      textarea {
+        width: 100%;
+        min-height: 80px;
+        resize: vertical;
+        padding: 10px 12px;
+        border-radius: 12px;
+        border: 1px solid #2a3152;
+        background: #10152a;
+        color: #f7f7f7;
+        font-size: 0.95rem;
+        outline: none;
+      }
+      textarea:focus {
+        border-color: #4f9cff;
+      }
+      .response {
+        margin-top: 16px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: #111725;
+        border: 1px solid #242c4a;
+        font-size: 0.95rem;
+        white-space: pre-wrap;
+      }
+      .label {
+        font-size: 0.8rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #8c95c4;
+        margin-bottom: 6px;
+      }
+      .status {
+        margin-left: auto;
+        font-size: 0.8rem;
+        color: #8c95c4;
+      }
+      a {
+        color: #4f9cff;
+      }
+      .footer {
+        margin-top: 12px;
+        font-size: 0.75rem;
+        color: #737aa8;
+      }
+      .badge {
+        padding: 4px 8px;
+        border-radius: 999px;
+        background: #1f2743;
+        font-size: 0.75rem;
+        border: 1px solid #30385e;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <h1>Multi-LLM Agent Console</h1>
+      <div class="subtitle">
+        Powered by <span class="badge">GLM-4.6</span>
+        <span class="badge">ChatGPT</span>
+        <span class="badge">Claude</span> via LangGraph backend.
+      </div>
+
+      <div class="label">Your message</div>
+      <textarea
+        id="message"
+        placeholder="Ask anything, e.g. “Summarise the pros and cons of each model as a table.”"
+      ></textarea>
+
+      <div class="controls">
+        <span class="label">Model</span>
+        <select id="model">
+          <option value="glm-4.6">GLM-4.6 (Z.AI)</option>
+          <option value="chatgpt">ChatGPT (OpenAI)</option>
+          <option value="claude">Claude (Anthropic)</option>
+        </select>
+
+        <button id="sendBtn" class="primary">Run Agent</button>
+        <span id="status" class="status"></span>
+      </div>
+
+      <div class="label">Agent reply</div>
+      <div id="response" class="response">No response yet.</div>
+
+      <div class="footer">
+        Backend: FastAPI + LangGraph. Configure your keys in <code>.env</code> and
+        start backend at <code>http://localhost:8000</code>.
+      </div>
+    </div>
+
+    <script>
+      const API_URL = "http://localhost:8000/api/chat";
+
+      const messageEl = document.getElementById("message");
+      const modelEl = document.getElementById("model");
+      const sendBtn = document.getElementById("sendBtn");
+      const responseEl = document.getElementById("response");
+      const statusEl = document.getElementById("status");
+
+      async function sendMessage() {
+        const message = messageEl.value.trim();
+        const model = modelEl.value;
+
+        if (!message) {
+          alert("Please enter a message.");
+          return;
+        }
+
+        sendBtn.disabled = true;
+        statusEl.textContent = "Running agent...";
+        responseEl.textContent = "";
+
+        try {
+          const res = await fetch(API_URL, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ message, model }),
+          });
+
+          if (!res.ok) {
+            const text = await res.text();
+            throw new Error(`HTTP ${res.status}: ${text}`);
+          }
+
+          const data = await res.json();
+          responseEl.textContent = data.reply || "(Empty reply)";
+          statusEl.textContent = "Done";
+        } catch (err) {
+          console.error(err);
+          responseEl.textContent = "Error: " + err.message;
+          statusEl.textContent = "Error";
+        } finally {
+          sendBtn.disabled = false;
+        }
+      }
+
+      sendBtn.addEventListener("click", sendMessage);
+
+      messageEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          sendMessage();
+        }
+      });
+    </script>
+  </body>
+</html>
